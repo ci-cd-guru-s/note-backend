@@ -1,0 +1,216 @@
+
+name: Notes App CI
+env:
+  APP_NAME: Notes-Backend
+  NODE_ENV: test
+
+on:
+  
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  changes:
+    name: a path filter for the images
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+     
+    steps:
+      - name: check the repo
+        uses: actions/checkout@v6
+      - name: change filter
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+             backend:
+              - 'backend/**'
+            
+
+
+
+
+
+
+  test:
+    strategy:
+      matrix:
+        os:
+          - ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+   
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+      
+      - name: Audit dependencies
+        run: npm audit --audit-level=moderate
+      
+      
+  syntax-check:
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        os: 
+          - ubuntu-24.04   
+    uses: ./.github/workflows/syntax-ci.yaml
+    with:
+      runner: ${{ matrix.os }}
+
+
+  
+  secret-scan:
+    name: secret scanning
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    steps:
+      - name: check the repo
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: scan through gitleak
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false
+  semgrep_scan:
+    name: code analysis
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    container:
+      image: semgrep/semgrep
+    steps:
+      - name: check the repo
+        uses: actions/checkout@v7
+
+      - name: run semgrep
+        run: semgrep --config auto 
+
+  
+  ci-gate:
+    needs: [test, syntax-check, secret-scan, semgrep_scan]
+    strategy:
+      matrix:
+        os:
+          - ubuntu-24.04
+
+    runs-on: ${{ matrix.os }}
+    
+    permissions:
+      contents: read
+    steps:
+      - name: run cmd
+        run: echo "ci-gate passed"
+    
+  
+
+  build_push_backend:
+    name: build and publish backend image
+
+    needs: [ci-gate, changes ]
+
+    if: |
+      github.event_name == 'push' && 
+      github.ref == 'refs/heads/main' &&
+      needs.changes.outputs.backend == 'true'
+
+    
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: check the repo
+        uses: actions/checkout@v6
+      - name: setting docker buildx
+        uses: docker/setup-buildx-action@v4
+      
+      - name: build
+        uses: docker/build-push-action@v7
+        with:
+          context:
+            ./backend
+          load: true
+          tags: |
+            ghcr.io/${{github.repository_owner}}/notes-backend:sha-${{github.sha}}
+          labels:
+            org.opencontainers.image.source=https://github.com/${{github.repository}}
+      
+      - name: scan image with trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: ghcr.io/${{github.repository_owner}}/notes-backend:sha-${{github.sha}}
+          format: table
+          vuln-type: os,library
+          severity: UNKNOWN,MEDIUM,LOW,HIGH,CRITICAL
+          exit-code: '0'
+      - name: SBOM generation
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: ghcr.io/${{github.repository_owner}}/notes-backend:sha-${{github.sha}}
+          format: cyclonedx
+          output: backend-sbom.json
+          scan-type: image
+          exit-code: '0'
+      - name: upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-sbom
+          path: backend-sbom.json
+      - name: docker ghcr auth
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{github.actor}}
+          password: ${{secrets.GITHUB_TOKEN}}
+      - name: push
+        run: |
+          image="ghcr.io/${{github.repository_owner}}/notes-backend"
+          docker tag "$image:sha-${{github.sha}}" "$image:latest"
+          docker push "$image:sha-${{github.sha}}"
+          docker push "$image:latest"
+
+  
+
+
+    
+
+
+
+
+    
+
+
+
+
+      
+
