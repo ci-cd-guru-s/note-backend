@@ -1,12 +1,17 @@
 
-name: Notes App CI
+name: Notes App Backend CI
 env:
   APP_NAME: Notes-Backend
   NODE_ENV: test
 
 on:
-  
+  push:
+    branches:
+      - main
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
 
 permissions: {}
 
