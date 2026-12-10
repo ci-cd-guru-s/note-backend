@@ -79,6 +79,7 @@ jobs:
          env:
            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
            GITLEAKS_ENABLE_COMMENTS: false
+           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
    semgrep_scan:
      name: code analysis
      permissions:
