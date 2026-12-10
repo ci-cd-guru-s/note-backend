@@ -126,6 +126,8 @@ jobs:
      permissions:
        contents: read
        packages: write
+     outputs:
+       image_digest: ${{ steps.digest.outputs.image_digest }}
      steps:
        - name: check the repo
          uses: actions/checkout@v6
@@ -176,6 +178,82 @@ jobs:
            docker tag "$image:sha-${{github.sha}}" "$image:latest"
            docker push "$image:sha-${{github.sha}}"
            docker push "$image:latest"
+
+       - name: Capture published image digest
+         id: digest
+         env:
+           IMAGE: ghcr.io/${{ github.repository_owner }}/notes-backend
+         run: |
+           digest="$(docker buildx imagetools inspect "$IMAGE:sha-${GITHUB_SHA}" --format '{{.Manifest.Digest}}')"
+           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+             echo "Unexpected image digest: $digest" >&2
+             exit 1
+           fi
+           echo "image_digest=$digest" >> "$GITHUB_OUTPUT"
+
+  update-gitops:
+    name: propose backend image update in GitOps
+    needs: [build_push_backend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out GitOps repository
+        uses: actions/checkout@v4
+        with:
+          repository: ci-cd-guru-s/notes-gitops
+          ref: main
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+
+      - name: Update backend image to the published digest
+        working-directory: gitops
+        env:
+          IMAGE_DIGEST: ${{ needs.build_push_backend.outputs.image_digest }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          manifest = Path("kubernetes/notes-app/base/backend.yaml")
+          content = manifest.read_text()
+          digest = os.environ["IMAGE_DIGEST"]
+
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              raise SystemExit(f"Unexpected image digest: {digest}")
+
+          image = f"ghcr.io/ci-cd-guru-s/notes-backend@{digest}"
+          pattern = re.compile(r"(?m)^(\\s*image:\\s*).+$")
+          updated, count = pattern.subn(lambda match: match.group(1) + image, content, count=1)
+
+          if count != 1:
+              raise SystemExit("Expected exactly one image field in backend.yaml")
+
+          manifest.write_text(updated)
+          print(f"Updated backend image to {image}")
+          PY
+
+      - name: Create GitOps pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+          branch: automation/backend-image-update
+          delete-branch: true
+          add-paths: kubernetes/notes-app/base/backend.yaml
+          commit-message: "chore(gitops): update backend image digest"
+          title: "chore(gitops): update backend image digest"
+          body: |
+            Automated image update from the backend CI pipeline.
+
+            - Source repository: ${{ github.repository }}
+            - Source commit: ${{ github.sha }}
+            - Published image: ghcr.io/ci-cd-guru-s/notes-backend@${{ needs.build_push_backend.outputs.image_digest }}
+
+            This PR changes only the backend image reference. It does not deploy the application.
+
 
   
 
