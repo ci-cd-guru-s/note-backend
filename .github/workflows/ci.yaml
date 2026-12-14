@@ -2,7 +2,7 @@
 name: Notes App Backend CI
 env:
   APP_NAME: Notes-Backend
-  NODE_ENV: test
+  NODE_ENV: env
 
 on:
   push:
@@ -179,7 +179,23 @@ jobs:
        - name: Push image
          run: |
            image="ghcr.io/${{ github.repository_owner }}/notes-backend"
-           docker push "$image:sha-${{ github.sha }}"
+           tag="$image:sha-${{ github.sha }}"
+
+           for attempt in 1 2 3; do
+             echo "Push attempt $attempt of 3"
+
+             if docker push "$tag"; then
+               echo "Image pushed successfully"
+               exit 0
+             fi
+
+             if [ "$attempt" -lt 3 ]; then
+               sleep $((attempt * 10))
+             fi
+           done
+
+           echo "Image push failed after 3 attempts"
+           exit 1
 
        - name: Capture published image digest
          id: capture_digest
