@@ -2,7 +2,7 @@
 name: Notes App Backend CI
 env:
   APP_NAME: Notes-Backend
-  NODE_ENV: test
+  NODE_ENV: env
 
 on:
   push:
