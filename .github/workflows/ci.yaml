@@ -2,7 +2,6 @@
 name: Notes App Backend CI
 env:
   APP_NAME: Notes-Backend
-  NODE_ENV: env
 
 on:
   push:
@@ -64,39 +63,30 @@ jobs:
 
   
    secret-scan:
-     name: secret scanning
-     permissions:
-       contents: read
-       pull-requests: read
-     runs-on: ubuntu-24.04
-     steps:
-       - name: check the repo
-         uses: actions/checkout@v7
-         with:
-           fetch-depth: 0
-       - name: scan through gitleak
-         uses: gitleaks/gitleaks-action@v2
-         env:
-           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-           GITLEAKS_ENABLE_COMMENTS: false
-           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+     uses: ci-cd-guru-s/security_workflow/.github/workflows/gitleaks.yml@main
+     secrets: inherit
    semgrep_scan:
-     name: code analysis
+     uses: ci-cd-guru-s/security_workflow/.github/workflows/semgrep.yml@main
+     secrets: inherit
+   dockerfile-lint:
+     name: Dockerfile lint
+     runs-on: ubuntu-24.04
      permissions:
        contents: read
-     runs-on: ubuntu-24.04
-     container:
-       image: semgrep/semgrep
-     steps:
-       - name: check the repo
-         uses: actions/checkout@v7
 
-       - name: run semgrep
-         run: semgrep --config auto 
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@v6
+
+       - name: Lint backend Dockerfile
+         uses: hadolint/hadolint-action@v3.3.0
+         with:
+           dockerfile: backend/Dockerfile
+           failure-threshold: warning
 
   
    ci-gate:
-     needs: [test, syntax-check, secret-scan, semgrep_scan]
+     needs: [test, syntax-check, secret-scan, semgrep_scan ]
      strategy:
        matrix:
          os:
@@ -109,13 +99,42 @@ jobs:
      steps:
        - name: run cmd
          run: echo "ci-gate passed"
-    
+   build_validate:
+     name: Build and scan backend image
+     if: github.event_name == 'pull_request'
+     needs: [ci-gate, dockerfile-lint]
+     runs-on: ubuntu-24.04
+     permissions:
+       contents: read
+
+     steps: 
+       - name: Checkout repository
+         uses: actions/checkout@v6
+
+       - name: Set up Docker Buildx
+         uses: docker/setup-buildx-action@v4
+
+       - name: Build backend image locally
+         uses: docker/build-push-action@v7
+         with:
+           context: ./backend
+           load: true
+           tags: notes-backend:pr-validation
+
+       - name: Scan local image with Trivy
+         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+         with:
+           image-ref: notes-backend:pr-validation
+           format: table
+           vuln-type: os,library
+           severity: HIGH,CRITICAL
+           exit-code: '1' 
   
 
     
    build_push_backend:
      name: build and publish backend image
-     needs: [ci-gate]
+     needs: [ci-gate , dockerfile-lint]
      if: |
        github.event_name == 'push' &&
        github.ref == 'refs/heads/main' &&
