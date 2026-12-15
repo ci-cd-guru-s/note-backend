@@ -13,6 +13,9 @@ on:
       - main
 
 permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
    test:
@@ -128,6 +131,8 @@ jobs:
            context: ./backend
            load: true
            tags: notes-backend:pr-validation
+           cache-from: type=gha,scope=backend
+           cache-to: type=gha,mode=max,scope=backend
 
        - name: Scan local image with Trivy
          uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
@@ -171,6 +176,8 @@ jobs:
              ghcr.io/${{ github.repository_owner }}/notes-backend:sha-${{ github.sha }}
            labels: |
              org.opencontainers.image.source=https://github.com/${{ github.repository }}
+           cache-from: type=gha,scope=backend
+           cache-to: type=gha,mode=max,scope=backend
 
        - name: Scan image with Trivy
          uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
