@@ -63,9 +63,17 @@ jobs:
 
   
    secret-scan:
+     permissions:
+       contents: read
+       security-events: write
+       actions: read
      uses: ci-cd-guru-s/security_workflow/.github/workflows/gitleaks.yml@main
      secrets: inherit
    semgrep_scan:
+     permissions:
+       contents: read
+       security-events: write
+       actions: read
      uses: ci-cd-guru-s/security_workflow/.github/workflows/semgrep.yml@main
      secrets: inherit
    dockerfile-lint:
